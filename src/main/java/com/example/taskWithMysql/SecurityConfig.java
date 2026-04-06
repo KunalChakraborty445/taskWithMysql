@@ -1,6 +1,7 @@
 package com.example.taskWithMysql;
 
 import org.springframework.context.annotation.*;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.userdetails.*;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -40,8 +41,13 @@ public class SecurityConfig {
         http
             .csrf(csrf -> csrf.disable())
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/index.html", "/submit").permitAll()
-                .requestMatchers("/contacts").hasRole("ADMIN")
+                .requestMatchers("/index.html").permitAll()
+                
+                .requestMatchers(HttpMethod.POST, "/contacts").permitAll()
+                
+                .requestMatchers("/contacts.html").hasRole("ADMIN")
+                .requestMatchers("/contacts/**").hasRole("ADMIN")
+
                 .anyRequest().authenticated()
             )
             .formLogin(form -> form

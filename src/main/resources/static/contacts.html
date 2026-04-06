@@ -1,55 +1,262 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Admin Dashboard</title>
+    <meta charset="utf-8" />
+    <title>Contact Management - Admin</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        table { border-collapse: collapse; width: 100%; }
+        th, td { border: 1px solid #ddd; padding: 8px; }
+        th { cursor: pointer; background:#f4f4f4; }
+        .form-row { margin-bottom: 8px; }
+        .error { color: red; font-size: 0.9em; }
+        .controls { margin: 12px 0; }
+    </style>
 </head>
 <body>
 
-<h2>Admin Dashboard</h2>
+<h2>Contact Management - Admin</h2>
 
 <form action="/logout" method="post">
-    <input type="hidden" name="_csrf" value="${_csrf.token}"/>
     <button type="submit">Logout</button>
 </form>
 
-<h3>All Submitted Contacts</h3>
+<section>
+    <h3>Create / Edit Contact</h3>
+    <form id="contactForm">
+        <input type="hidden" id="contactId" />
+        <div class="form-row">
+            <label>Name: <input type="text" id="name" required /></label>
+            <div id="err_name" class="error"></div>
+        </div>
+        <div class="form-row">
+            <label>Email: <input type="email" id="email" required /></label>
+            <div id="err_email" class="error"></div>
+        </div>
+        <div class="form-row">
+            <label>Message:<br/>
+                <textarea id="message" rows="4" cols="60" required></textarea>
+            </label>
+            <div id="err_message" class="error"></div>
+        </div>
+        <div class="form-row">
+            <label>Status:
+                <select id="status">
+                    <option value="NEW">NEW</option>
+                    <option value="IN_PROGRESS">IN_PROGRESS</option>
+                    <option value="RESOLVED">RESOLVED</option>
+                </select>
+            </label>
+        </div>
+        <button type="submit" id="saveBtn">Save</button>
+        <button type="button" id="cancelBtn">Cancel</button>
+        <div id="formError" class="error"></div>
+    </form>
+</section>
 
-<table border="1">
-    <thead>
-        <tr>
-            <th>ID</th>
-            <th>Name</th>
-            <th>Email</th>
-            <th>Message</th>
-        </tr>
-    </thead>
-    <tbody id="contactTable"></tbody>
-</table>
+<section>
+    <h3>Contacts</h3>
+    <div class="controls">
+        <label>Page size:
+            <select id="pageSize">
+                <option>5</option>
+                <option>10</option>
+                <option>20</option>
+            </select>
+        </label>
+    </div>
+    <table>
+        <thead>
+            <tr>
+                <th data-field="id">ID</th>
+                <th data-field="name">Name</th>
+                <th data-field="email">Email</th>
+                <th data-field="message">Message</th>
+                <th data-field="status">Status</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody id="contactsBody"></tbody>
+    </table>
+
+    <div id="pagination"></div>
+    <div id="globalError" class="error"></div>
+</section>
 
 <script>
-    fetch("/contacts")
-        .then(res => {
+let currentPage = 0;
+let totalPages = 0;
+let currentSort = 'id,asc';
+
+function clearFormErrors(){
+    ['name','email','message'].forEach(f => document.getElementById('err_'+f).textContent='');
+    document.getElementById('formError').textContent = '';
+}
+
+function loadContacts(){
+    const size = document.getElementById('pageSize').value || 5;
+    fetch(`/contacts?page=${currentPage}&size=${size}&sort=${currentSort}`)
+        .then(async res => {
             if (!res.ok) {
-                throw new Error("Not authorized");
+                const err = await res.json().catch(()=>({error:'Request failed'}));
+                throw err;
             }
             return res.json();
         })
         .then(data => {
-            const table = document.getElementById("contactTable");
-
-            data.forEach(contact => {
-                const row = `
-                    <tr>
-                        <td>${contact.id}</td>
-                        <td>${contact.name}</td>
-                        <td>${contact.email}</td>
-                        <td>${contact.message}</td>
-                    </tr>
-                `;
-                table.innerHTML += row;
-            });
+            const list = data.content || [];
+            totalPages = data.totalPages || 0;
+            renderTable(list);
+            renderPagination();
         })
-        .catch(error => console.error("Error:", error));
+        .catch(err => {
+            document.getElementById('globalError').textContent = err.error || JSON.stringify(err);
+        });
+}
+
+function renderTable(list){
+    const tbody = document.getElementById('contactsBody');
+    tbody.innerHTML = '';
+    list.forEach(c => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>${c.id}</td>
+            <td>${escapeHtml(c.name)}</td>
+            <td>${escapeHtml(c.email)}</td>
+            <td>${escapeHtml(c.message)}</td>
+            <td>${escapeHtml(c.status || '')}</td>
+            <td>
+                <button data-id="${c.id}" class="editBtn">Edit</button>
+                <button data-id="${c.id}" class="deleteBtn">Delete</button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+    document.querySelectorAll('.editBtn').forEach(b => b.addEventListener('click', onEdit));
+    document.querySelectorAll('.deleteBtn').forEach(b => b.addEventListener('click', onDelete));
+}
+
+function renderPagination(){
+    const p = document.getElementById('pagination');
+    p.innerHTML = '';
+    const prev = document.createElement('button');
+    prev.textContent = 'Prev';
+    prev.disabled = currentPage<=0;
+    prev.addEventListener('click', ()=>{ currentPage--; loadContacts(); });
+    p.appendChild(prev);
+
+    const info = document.createElement('span');
+    info.style.margin = '0 8px';
+    info.textContent = `Page ${currentPage+1} of ${totalPages}`;
+    p.appendChild(info);
+
+    const next = document.createElement('button');
+    next.textContent = 'Next';
+    next.disabled = currentPage >= totalPages-1;
+    next.addEventListener('click', ()=>{ currentPage++; loadContacts(); });
+    p.appendChild(next);
+}
+
+function onEdit(evt){
+    const id = evt.target.dataset.id;
+    fetch(`/contacts?page=0&size=1&sort=id,asc`)
+        .then(res => res.json())
+        .then(data => {
+            return fetch(`/contacts/${id}`);
+        })
+        .then(res => res.json())
+        .then(c => {
+            document.getElementById('contactId').value = c.id;
+            document.getElementById('name').value = c.name || '';
+            document.getElementById('email').value = c.email || '';
+            document.getElementById('message').value = c.message || '';
+            if(c.status) document.getElementById('status').value = c.status;
+            window.scrollTo(0,0);
+        })
+        .catch(err => document.getElementById('globalError').textContent = err.error || JSON.stringify(err));
+}
+
+function onDelete(evt){
+    const id = evt.target.dataset.id;
+    if (!confirm('Delete contact #' + id + '?')) return;
+    fetch(`/contacts/${id}`, { method: 'DELETE' })
+        .then(res => {
+            if (!res.ok) return res.json().then(e=>{throw e});
+            loadContacts();
+        })
+        .catch(err => document.getElementById('globalError').textContent = err.error || JSON.stringify(err));
+}
+
+function escapeHtml(s){
+     return (s+'').replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]
+
+     )); }
+
+document.getElementById('pageSize').addEventListener('change', ()=>{ currentPage=0; loadContacts(); });
+
+// Sorting by clicking headers
+document.querySelectorAll('th[data-field]').forEach(th => {
+    th.addEventListener('click', ()=>{
+        const field = th.dataset.field;
+        const parts = currentSort.split(',');
+        let dir = 'asc';
+        if (parts[0] === field) dir = (parts[1] === 'asc' ? 'desc' : 'asc');
+        currentSort = `${field},${dir}`;
+        loadContacts();
+    });
+});
+
+document.getElementById('contactForm').addEventListener('submit', e => {
+    e.preventDefault();
+    clearFormErrors();
+    const id = document.getElementById('contactId').value;
+    const payload = {
+        name: document.getElementById('name').value.trim(),
+        email: document.getElementById('email').value.trim(),
+        message: document.getElementById('message').value.trim(),
+        status: document.getElementById('status').value
+    };
+
+    const method = id ? 'PUT' : 'POST';
+    const url = id ? `/contacts/${id}` : '/contacts';
+
+    fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    })
+    .then(async res => {
+        if (res.status === 400) {
+            const errs = await res.json();
+            Object.keys(errs).forEach(k => {
+                const el = document.getElementById('err_'+k);
+                if (el) el.textContent = errs[k];
+            });
+            throw errs;
+        }
+        if (!res.ok) {
+            const e = await res.json().catch(()=>({error:'Request failed'}));
+            throw e;
+        }
+        return res.json();
+    })
+    .then(() => {
+        document.getElementById('contactForm').reset();
+        document.getElementById('contactId').value = '';
+        loadContacts();
+    })
+    .catch(err => {
+        if (err.error) document.getElementById('formError').textContent = err.error;
+    });
+});
+
+document.getElementById('cancelBtn').addEventListener('click', ()=>{
+    document.getElementById('contactForm').reset();
+    document.getElementById('contactId').value = '';
+    clearFormErrors();
+});
+
+loadContacts();
 </script>
 
 </body>
